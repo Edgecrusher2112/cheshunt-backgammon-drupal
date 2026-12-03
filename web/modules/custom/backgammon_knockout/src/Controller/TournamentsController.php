@@ -44,7 +44,7 @@ class TournamentsController extends ControllerBase {
     }
     $build['tournaments'] = [
       '#type' => 'table',
-      '#attributes' => ['class' => ['align-middle']],
+      '#attributes' => ['class' => ['table', 'table-striped', 'align-middle']],
       '#header' => [
         ['data' => $this->t('Tournament'), 'class' => ['col-12', 'col-md-4']],
         ['data' => $this->t('Dates'), 'class' => ['col-md-4', 'd-none', 'd-md-table-cell']],

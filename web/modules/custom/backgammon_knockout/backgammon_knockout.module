@@ -118,6 +118,7 @@ function backgammon_knockout_node_view(array &$build, EntityInterface $entity, E
   }
   $users = $manager->getStorage('user')->loadMultiple(array_unique(array_filter($user_ids)));
   $rows = [];
+  $fixture_index = 0;
   $round_count = count($bracket['rounds'] ?? []);
   foreach ($bracket['rounds'] ?? [] as $round => $slots) {
     $rows[] = [[
@@ -167,18 +168,27 @@ function backgammon_knockout_node_view(array &$build, EntityInterface $entity, E
           $player_2_classes[] = 'text-muted';
         }
       }
+      $row_classes = $fixture_index % 2 === 0 ? ['fixture-pair--striped'] : [];
       $rows[] = [
-        ['data' => $names[0], 'class' => $player_1_classes],
-        ['data' => $has_result ? $scores[0] : '—', 'class' => ['col-2', 'text-center', 'text-primary', 'fw-bold', 'align-middle']],
+        'class' => $row_classes,
+        'data' => [
+          ['data' => $names[0], 'class' => $player_1_classes],
+          ['data' => $has_result ? $scores[0] : '—', 'class' => ['col-2', 'text-center', 'text-primary', 'fw-bold', 'align-middle']],
+        ],
       ];
       $rows[] = [
-        ['data' => $names[1], 'class' => $player_2_classes],
-        ['data' => $has_result ? $scores[1] : '—', 'class' => ['col-2', 'text-center', 'text-primary', 'fw-bold', 'align-middle']],
+        'class' => $row_classes,
+        'data' => [
+          ['data' => $names[1], 'class' => $player_2_classes],
+          ['data' => $has_result ? $scores[1] : '—', 'class' => ['col-2', 'text-center', 'text-primary', 'fw-bold', 'align-middle']],
+        ],
       ];
+      $fixture_index++;
     }
   }
   $build['knockout_bracket'] = [
     '#type' => 'table',
+    '#attributes' => ['class' => ['table', 'two-line-fixtures']],
     '#rows' => $rows,
     '#empty' => t('Save your players, then use Generate draw.'),
     '#weight' => 40,
