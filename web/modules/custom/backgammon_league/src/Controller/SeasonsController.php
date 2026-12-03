@@ -11,7 +11,7 @@ class SeasonsController extends ControllerBase {
   public function build(): array {
     $storage = $this->entityTypeManager()->getStorage('node');
     $ids = $storage->getQuery()->accessCheck(TRUE)->condition('type', 'backgammon_season')->condition('status', 1)->sort('field_bl_season', 'DESC')->sort('field_bl_division')->pager(25)->execute();
-    $cache = (new CacheableMetadata())->setCacheContexts(['user.permissions', 'user.node_grants:view', 'url.query_args'])->setCacheTags(['node_list:backgammon_season', 'node_list']);
+    $cache = (new CacheableMetadata())->setCacheContexts(['user.permissions', 'user.node_grants:view', 'url.query_args'])->setCacheTags(['node_list:backgammon_season']);
     $rows = [];
     foreach ($storage->loadMultiple($ids) as $season) {
       $access = $season->access('view', NULL, TRUE);

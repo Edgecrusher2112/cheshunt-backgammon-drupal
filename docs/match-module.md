@@ -14,7 +14,7 @@ The Drupal content-type label is **Match** and its machine name is
 
 - Player 1: `field_bg_player_1`
 - Player 2: `field_bg_player_2`
-- Match target: `field_bg_target` (first to 3, 5 or 7)
+- Match target: `field_bg_target` (first to 3, 5, 7, 9, 11, 13 or 15)
 - Player 1 score: `field_bg_score_1`
 - Player 2 score: `field_bg_score_2`
 - Player 1 gammons: `field_bg_gammons_1`
@@ -33,12 +33,16 @@ the displayed heading uses the players' current display names in the format
 
 ## Match validation
 
-A valid match must contain two different League players and a target of 3, 5
-or 7 points. Result values must be nonnegative whole numbers, and either both
-scores must be entered or both must remain empty.
+A valid match must contain two different League players and a target of 3, 5,
+7, 9, 11, 13 or 15 points. Result values must be nonnegative whole numbers,
+and either both scores must be entered or both must remain empty.
 
-Scores may exceed the configured match target. The module does not infer a
-winner, reject equal scores, connect gammon counts to the score, or add any
+A completed result must have exactly one winner whose score reaches or exceeds
+the configured match target. The losing score must remain below the target,
+and tied scores are rejected. Scores above the target are stored unchanged.
+For a first-to-7 match, 8–6 is valid; 6–5, 7–7 and 8–7 are invalid.
+
+The module does not connect gammon counts to the score or add any
 result-confirmation rules. Competition-specific behavior is left to the League
 and Knockout modules and to explicitly agreed rules.
 
@@ -101,7 +105,9 @@ defines two permissions:
 
 Only users with `administer backgammon matches` can create, edit or delete whole
 Match nodes. League players use the restricted result form instead of the node
-edit form.
+edit form. The module's node-create access hook grants creation access using
+this custom permission; Drupal's `create backgammon_match content` permission
+is not required.
 
 ## Routes
 

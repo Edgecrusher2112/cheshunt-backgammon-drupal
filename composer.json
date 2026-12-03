@@ -18,7 +18,6 @@
         "drupal/auto_entitylabel": "^3.4",
         "drupal/back_to_top": "^3.0",
         "drupal/better_exposed_filters": "^7.1",
-        "drupal/betterlogin": "^2.0",
         "drupal/block_attributes": "^2.0",
         "drupal/bootstrap5": "^4.0",
         "drupal/core-composer-scaffold": "^11.2",
@@ -27,11 +26,14 @@
         "drupal/exclude_node_title": "^2.0",
         "drupal/field_group": "^4.0",
         "drupal/fontyourface": "^4.2",
+        "drupal/gin": "^5.0",
+        "drupal/gin_login": "^2.1",
         "drupal/login_destination": "^2.0@beta",
         "drupal/metatag": "^2.2",
         "drupal/pathauto": "^1.14",
         "drupal/simple_sitemap": "^4.2",
         "drupal/stable9": "^1.0",
+        "drupal/svg_image_field": "^2.3",
         "drupal/twig_tweak": "^3.4",
         "drupal/typed_data": "^2.1",
         "drupal/views_bulk_edit": "^3.0",
@@ -57,7 +59,10 @@
             "phpstan/extension-installer": true,
             "symfony/runtime": true
         },
-        "sort-packages": true
+        "sort-packages": true,
+        "platform": {
+            "php": "8.3.0"
+        }
     },
     "extra": {
         "drupal-scaffold": {

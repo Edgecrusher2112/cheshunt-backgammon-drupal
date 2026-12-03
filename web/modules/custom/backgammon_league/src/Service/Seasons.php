@@ -49,7 +49,19 @@ class Seasons {
       if ($season->validate()->count()) {
         throw new \InvalidArgumentException('Correct the season fields before generating fixtures.');
       }
-      $players = array_unique(array_column($season->get('field_bl_players')->getValue(), 'target_id'));
+      $players = array_map('intval', array_column($season->get('field_bl_players')->getValue(), 'target_id'));
+      if (count($players) !== count(array_unique($players))) {
+        throw new \InvalidArgumentException('Add each player only once.');
+      }
+      if ($season->get('field_bl_start')->value > $season->get('field_bl_end')->value) {
+        throw new \InvalidArgumentException('The end date must not precede the start date.');
+      }
+      $users = $this->manager->getStorage('user')->loadMultiple($players);
+      foreach ($players as $uid) {
+        if (!$uid || !isset($users[$uid]) || !$users[$uid]->hasRole('league_player')) {
+          throw new \InvalidArgumentException('Choose existing League players for new fixtures.');
+        }
+      }
       if (count($players) < 2) {
         throw new \InvalidArgumentException('Add at least two players to the season.');
       }
@@ -57,9 +69,22 @@ class Seasons {
       $pairs = [];
       foreach ($this->matches($season) as $match) {
         $pair = [(int) $match->get('field_bg_player_1')->target_id, (int) $match->get('field_bg_player_2')->target_id];
+        // Historical opponents need not remain on the current participant list
+        // or retain their player role. Never discard their fixtures or results.
+        if (!$pair[0] || !$pair[1] || $pair[0] === $pair[1]
+          || !$match->get('field_bg_player_1')->entity
+          || !$match->get('field_bg_player_2')->entity
+          || ($match->hasField('field_bk_tournament') && !$match->get('field_bk_tournament')->isEmpty())) {
+          throw new \InvalidArgumentException('Correct malformed existing fixtures before generating matches.');
+        }
         sort($pair);
         $key_pair = implode(':', $pair);
         $pairs[$key_pair] = ($pairs[$key_pair] ?? 0) + 1;
+        // Four is the supported maximum, independent of a later reduction in
+        // the season setting. Retain excess fixtures for an admin to review.
+        if ($pairs[$key_pair] > 4) {
+          throw new \InvalidArgumentException('Existing fixtures exceed four meetings for a player pair.');
+        }
       }
       $created = 0;
       $meetings = (int) $season->get('field_bl_meetings')->value;

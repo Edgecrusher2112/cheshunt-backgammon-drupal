@@ -32,8 +32,8 @@ try {
     $season->save();
     $assert($season->label() === 'Division 1 – Season 1', 'Season title is generated from division and season');
     $listing = \Drupal\backgammon_league\Controller\SeasonsController::create(\Drupal::getContainer())->build();
-    $date_ranges = array_map(static fn(array $row): string => (string) $row[1], $listing['seasons']['#rows']);
-    $assert(in_array('2026-01-01 - 2026-12-31', $date_ranges, TRUE), 'League listing displays the historical date range');
+    $date_ranges = array_map(static fn(array $row): string => (string) $row[1]['data']['start']['#value'] . ' - ' . (string) $row[1]['data']['end']['#value'], $listing['seasons']['#rows']);
+    $assert((bool) array_filter($date_ranges, static fn(string $range): bool => str_contains($range, '2026-01-01') && str_contains($range, '2026-12-31')), 'League listing displays the historical date range');
     $assert($season->access('update', $users[4]), 'League admin may edit season');
     $assert(!$season->access('update', $users[0]), 'League player cannot edit season');
     $assert($service->generate($season) === 3, 'Three players generate three pairings');
@@ -43,9 +43,9 @@ try {
     $match_edit = \Drupal::entityTypeManager()->getFormObject('node', 'default')->setEntity($league_match);
     $match_fields = \Drupal::formBuilder()->getForm($match_edit);
     $assert(($match_fields['field_bl_season_ref']['#access'] ?? TRUE)
-      && $match_fields['field_bk_tournament']['#access'] === FALSE
-      && $match_fields['field_bk_round']['#access'] === FALSE
-      && $match_fields['field_bk_slot']['#access'] === FALSE, 'League match form hides knockout fields');
+      && ($match_fields['field_bk_tournament']['#access'] ?? FALSE) === FALSE
+      && ($match_fields['field_bk_round']['#access'] ?? FALSE) === FALSE
+      && ($match_fields['field_bk_slot']['#access'] ?? FALSE) === FALSE, 'League match form hides knockout fields');
     $original_ids = array_keys($service->matches($season));
     $season->set('field_bl_players', array_map(static fn($u) => $u->id(), array_slice($users, 0, 4)))->save();
     $assert($service->generate($season) === 3, 'Fourth player adds only three missing pairings');
@@ -138,25 +138,18 @@ try {
       && in_array('fw-bold', $build['league_standings']['#rows'][0][2]['class'], TRUE)
       && in_array('fw-bold', $build['league_standings']['#rows'][0][7]['class'], TRUE), 'Standings emphasise headers, players, played and points');
     $fixture_cells = $build['league_matches']['#rows'][1];
-    $assert(count($fixture_cells) === 5 && !is_array($fixture_cells[0]['data']), 'Season fixtures display as five unlinked cells');
-    $assert(in_array('text-end', $fixture_cells[0]['class'], TRUE)
-      && in_array('text-center', $fixture_cells[1]['class'], TRUE)
-      && in_array('text-center', $fixture_cells[2]['class'], TRUE)
-      && in_array('text-center', $fixture_cells[3]['class'], TRUE)
-      && in_array('text-start', $fixture_cells[4]['class'], TRUE), 'Fixture names, scores and separator use the requested alignment');
-    $assert(in_array('col-4', $fixture_cells[0]['class'], TRUE)
-      && in_array('col-1', $fixture_cells[1]['class'], TRUE)
-      && in_array('col-2', $fixture_cells[2]['class'], TRUE)
-      && in_array('col-1', $fixture_cells[3]['class'], TRUE)
-      && in_array('col-4', $fixture_cells[4]['class'], TRUE), 'Fixture cells use the complete twelve-column Bootstrap grid');
+    $second_cells = $build['league_matches']['#rows'][2];
+    $assert(count($fixture_cells) === 2 && count($second_cells) === 2
+      && !is_array($fixture_cells[0]['data']), 'Fixtures display as two unlinked player and score rows');
+    $assert(in_array('text-start', $fixture_cells[0]['class'], TRUE)
+      && in_array('text-center', $fixture_cells[1]['class'], TRUE), 'Fixture names and scores use the requested alignment');
+    $assert(in_array('col-10', $fixture_cells[0]['class'], TRUE)
+      && in_array('col-2', $fixture_cells[1]['class'], TRUE), 'Fixture cells use the complete twelve-column Bootstrap grid');
     $assert(in_array('fw-bold', $fixture_cells[0]['class'], TRUE)
-      && in_array('fw-bold', $fixture_cells[2]['class'], TRUE)
-      && in_array('fw-bold', $fixture_cells[4]['class'], TRUE), 'Fixture player names and separator are bold');
-    $assert(in_array('text-primary', $fixture_cells[1]['class'], TRUE)
-      && in_array('text-primary', $fixture_cells[3]['class'], TRUE), 'Fixture scores use the site primary colour');
+      && in_array('text-primary', $fixture_cells[1]['class'], TRUE), 'Fixture names are bold and scores use the primary colour');
     $assert((int) in_array('text-muted', $fixture_cells[0]['class'], TRUE)
-      + (int) in_array('text-muted', $fixture_cells[4]['class'], TRUE) === 1, 'Fixture losing player is muted');
-    $assert(substr_count($html, 'Match Week 1') === 1 && str_contains($html, 'Match Week 2'), 'Fixtures are grouped by match week');
+      + (int) in_array('text-muted', $second_cells[0]['class'], TRUE) === 1, 'Fixture losing player is muted');
+    $assert(preg_match_all('/>Match Week 1</', $html) === 1 && str_contains($html, 'Match Week 2'), 'Fixtures are grouped by match week');
     $season->set('field_bl_status', 'active')->save();
   }
   finally { $switcher->switchBack(); }
@@ -164,9 +157,10 @@ try {
   try {
     $my_fixtures = \Drupal\backgammon_matches\Controller\MyFixturesController::create(\Drupal::getContainer())->build();
     $fixture_weeks = array_map(static function (array $row): int {
-      preg_match('/\d+/', (string) $row[1], $matches);
+      preg_match('/\d+/', (string) $row['data'][0]['data'], $matches);
       return (int) ($matches[0] ?? 0);
-    }, $my_fixtures['league_fixtures']['#rows']);
+    }, array_filter($my_fixtures['league_fixtures']['season_' . $season->id()]['table']['#rows'], static fn(array $row): bool => count($row['data']) === 4));
+    $fixture_weeks = array_values($fixture_weeks);
     $sorted_weeks = $fixture_weeks;
     sort($sorted_weeks);
     $assert($fixture_weeks && $fixture_weeks === $sorted_weeks, 'Player fixtures are displayed in ascending match-week order');

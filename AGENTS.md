@@ -1,11 +1,13 @@
 # Cheshunt Backgammon
 
-## Site Colours
+## Site Colours & Bootstrap
+
+Make sure wherever possible that only Bootstrap 5.3 classes are used.
 
 This is the primary and secondary colours for the site.
 
-- Primary #EECDA4
-- Secondary #5A2B03
+- Primary   #ff2c78
+- Secondary #00ff87
 
 ### User Roles
 
@@ -30,6 +32,7 @@ its match records, forms, permissions, and result validation.
 - Player 1 v Player 2
 - First to 3, 5, 7, 9, 11, 13 or 15 points (store the score if it's more than this still)
 - Match score
+- Completed results require exactly one winner at or above the target and a loser below it; tied scores are rejected. Scores above the target are stored unchanged.
 - Only participating League Players or League Admins can enter the initial result.
 - Number of gammons in match per player
 - Number of backgammons in match per player

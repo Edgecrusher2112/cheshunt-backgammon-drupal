@@ -15,7 +15,7 @@ The Drupal content-type label is **Knockout** and its machine name is
 - Season number: `field_bk_season`
 - Start date: `field_bk_start`
 - End date: `field_bk_end`
-- Match target: `field_bk_target` (first to 3, 5 or 7)
+- Match target: `field_bk_target` (first to 3, 5, 7, 9, 11, 13 or 15)
 - Status: `field_bk_status` (`active` or `completed`)
 - Players: `field_bk_players`
 - Stored bracket: `field_bk_bracket`
@@ -34,8 +34,8 @@ must not precede the start date.
 League Admins generate the bracket from the **Generate draw** local task. At
 least two distinct League players are required. The initial player order and
 first-round slots are randomised, then stored so refreshing the draw does not
-shuffle the bracket or replace existing matches. Changing the selected players
-afterwards does not redraw an existing bracket.
+shuffle the bracket or replace existing matches. After drawing, participant and target widgets are disabled. Save-time safeguards
+preserve both fields even for direct API saves or stale forms.
 
 The bracket size is the next power of two that can contain all entrants.
 First-round byes are assigned randomly, with every entrant having an equal
@@ -50,24 +50,33 @@ Playable fixtures use the shared Matches module's fields, result validation and
 permissions. Saving a decisive result advances the winner. The next Match node
 is created only when both players in its bracket slot are known.
 
-An equal score does not produce a winner, so the affected branch waits for a
-corrected result. The module does not invent a draw or playoff rule. Once the
+Shared result validation requires exactly one player at or above the target
+and the other below it; overshoot scores are retained. Invalid historical
+results cannot advance a winner and are flagged for review. Once the
 final has a decisive result, its winner is stored in `field_bk_winner`.
 
 League Admins can correct saved results through the Matches module. If a
 correction changes an earlier winner after a downstream match has already been
 created, the existing downstream match and result are preserved and the
-bracket displays an admin-review warning. No automatic repair is attempted
+bracket displays an admin-review warning. Later slots show the actual saved
+fixture participants beside their scores; conflicting branches do not advance
+and cannot supply a champion. Rendering also uses the saved fixture participants
+for older brackets whose stored names may already be inconsistent. No automatic repair is attempted
 because the rules for handling those downstream matches have not been defined.
 
 Bracket updates use a tournament-specific lock. If simultaneous updates
 contend for that lock, the saved result is retained and advancement is retried
-through Drupal cron.
+through Drupal cron. Only the explicit lock-contention exception is retried;
+permanent failures are logged with tournament ID and exception type and are
+consumed by the queue worker.
 
 ## Completion and history
 
 Marking a tournament **Completed** retains its participants, bracket, matches
-and results. Both active and completed tournaments remain available on the
+and results. Completed tournaments never generate new fixtures, including
+on draw refresh, result correction or queued retry. Existing results remain
+correctable through Matches, and corrections refresh the champion/conflicts.
+Completion does not require an invented result or declare a champion. Both active and completed tournaments remain available on the
 `/knockouts` historical listing, which displays the tournament, date range and
 winner.
 
@@ -102,3 +111,19 @@ correction permissions are handled by the shared Matches module.
 - `backgammon_knockout.install` — content type, fields and update hooks
 - `tests/integration.php` — integration checks for draws, byes, advancement,
   permissions, completion and historical behaviour
+
+## Maintenance and compatibility
+
+Bracket rendering bulk-loads referenced matches and users and retains access
+checks and cache dependencies. Field names, node relationships and bracket JSON
+keys remain compatible with historical tournaments and Views. No database update,
+configuration import or data migration is required for these safeguards. Existing
+conflicts are recalculated on an explicit refresh or subsequent result update;
+viewing a tournament does not write historical data.
+
+The integration suite covers repeated draws and fixture IDs, protected fields,
+stale participant result submissions, deterministic competing lock owners,
+retry handling, permanent queue failures, downstream corrections, completed
+final corrections and completion before/after drawing. Lock contention is a
+deterministic simulation, not a multi-process load test. Expected warning/error
+logs are emitted by the failure-path checks.

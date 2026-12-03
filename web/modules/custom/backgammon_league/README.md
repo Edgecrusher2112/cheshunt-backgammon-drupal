@@ -31,7 +31,7 @@ for filtering by season and joining to its division, number, dates and status.
 Standings are calculated from retained match records, not stored as Views fields
 or frozen snapshots. User display names follow the current account name.
 
-Season pages display standings and linked matches; players' league fixtures
+Season pages display standings and match scores; players' league fixtures
 are labelled with their match week using the season's configured number of
 matches per week. They automatically appear on the Matches module's
 `/my-fixtures` page.
@@ -39,3 +39,41 @@ matches per week. They automatically appear on the Matches module's
 Run local integration checks with:
 `drush php:script web/modules/custom/backgammon_league/tests/integration.php`.
 The checks clean up temporary users, seasons and fixtures after completion.
+
+## Review follow-up
+
+Fixture order is append-only, using the persistent match node ID shared by the
+season page and My fixtures. Adding or reordering players appends missing matches
+without moving previous fixtures. No extra order field or schema migration is
+needed. Match weeks remain derived from this order and matches per week; deleting
+fixtures or changing that setting can change week labels. These are display groups,
+not saved scheduling dates.
+
+Generation rejects duplicate participants, invalid date ranges and malformed
+existing opponent references (including self-matches and fixtures also assigned
+to a knockout). Current participants must be League players. Historical opponents
+do not need to retain that role or remain selected. Pairings are counted without
+regard to opponent order, preventing additional duplicate meetings on reruns.
+Existing counts above the supported four meetings require admin review; no
+fixtures are deleted. Counts above a reduced season setting are retained.
+
+Completed-season participant edits retain prior participants, including players
+without fixtures. Standings continue to include former participants referenced
+by retained matches. No result is removed when participants change.
+
+Insert, update, delete and reassignment hooks refresh winner and runner-up fields
+for both affected seasons. Season displays use a season-specific match cache tag
+alongside entity and access dependencies. Existing season fields remain available
+to Views, with unchanged scoring, tie-breaks and permissions.
+
+No database updates or configuration imports are required for this follow-up.
+Rebuild Drupal caches (`drush cr`) when installing the changed code so Drupal
+discovers the new lifecycle hooks. No deployment is performed by these changes.
+
+Additional local integration regressions:
+`drush php:script web/modules/custom/backgammon_league/tests/edge-cases.php`.
+This script creates temporary entities and removes them in `finally` blocks.
+It checks lifecycle recalculation, cache isolation, retained history, incremental
+fixture generation and malformed data rejection. Standard Drupal kernel PHPUnit
+coverage remains a future option; this repository currently has no PHPUnit/dev
+requirements, and this change does not alter its Composer dependencies.

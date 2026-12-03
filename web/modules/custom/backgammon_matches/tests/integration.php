@@ -30,6 +30,10 @@ try {
   }
   $switcher->switchTo($users[3]);
   try {
+    $access = \Drupal::entityTypeManager()->getAccessControlHandler('node');
+    $assert(!$users[3]->hasPermission('create backgammon_match content'), 'League admin test account does not rely on the core match-create permission');
+    $assert($access->createAccess('backgammon_match', $users[3]), 'League admin may create a match through the custom permission');
+    $assert(!$access->createAccess('backgammon_match', $users[0]), 'League player cannot create a match');
     $match = Node::create([
       'type' => 'backgammon_match', 'title' => 'Temporary match integration check',
       'uid' => $users[3]->id(), 'status' => 1,

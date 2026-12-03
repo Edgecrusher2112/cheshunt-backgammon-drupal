@@ -4,8 +4,8 @@ namespace Drupal\metatag;
 
 use Drupal\Component\Render\PlainTextOutput;
 use Drupal\Core\Config\ConfigFactoryInterface;
+use Drupal\Core\Config\Entity\ConfigEntityInterface;
 use Drupal\Core\Entity\ContentEntityInterface;
-use Drupal\Core\Entity\EntityStorageInterface;
 use Drupal\Core\Entity\EntityTypeManagerInterface;
 use Drupal\Core\Language\LanguageInterface;
 use Drupal\Core\Language\LanguageManagerInterface;
@@ -15,6 +15,7 @@ use Drupal\Core\Path\PathMatcherInterface;
 use Drupal\Core\Render\BubbleableMetadata;
 use Drupal\Core\Routing\RouteMatchInterface;
 use Drupal\Core\StringTranslation\StringTranslationTrait;
+use Drupal\Core\StringTranslation\TranslatableMarkup;
 use Drupal\metatag\Entity\MetatagDefaults;
 use Drupal\views\ViewEntityInterface;
 use Symfony\Component\HttpFoundation\RequestStack;
@@ -44,18 +45,18 @@ class MetatagManager implements MetatagManagerInterface {
   protected MetatagTagPluginManager $tagPluginManager;
 
   /**
-   * The Metatag defaults storage system.
-   *
-   * @var \Drupal\Core\Entity\EntityStorageInterface
-   */
-  protected EntityStorageInterface $metatagDefaults;
-
-  /**
    * The Metatag token.
    *
    * @var \Drupal\metatag\MetatagToken
    */
   protected MetatagToken $tokenService;
+
+  /**
+   * The entity type manager interface.
+   *
+   * @var \Drupal\Core\Entity\EntityTypeManagerInterface
+   */
+  protected EntityTypeManagerInterface $entityTypeManager;
 
   /**
    * Config factory.
@@ -111,14 +112,14 @@ class MetatagManager implements MetatagManagerInterface {
    *
    * @var array|null
    */
-  protected $sortedGroupsCache = NULL;
+  protected $sortedGroupsCache = [];
 
   /**
    * Cache for sorted tags.
    *
    * @var array|null
    */
-  protected $sortedTagsCache = NULL;
+  protected $sortedTagsCache = [];
 
   /**
    * Constructor for MetatagManager.
@@ -160,7 +161,7 @@ class MetatagManager implements MetatagManagerInterface {
     $this->tagPluginManager = $tagPluginManager;
     $this->tokenService = $token;
     $this->logger = $channelFactory->get('metatag');
-    $this->metatagDefaults = $entityTypeManager->getStorage('metatag_defaults');
+    $this->entityTypeManager = $entityTypeManager;
     $this->pathMatcher = $pathMatcher;
     $this->routeMatch = $routeMatch;
     $this->requestStack = $requestStack;
@@ -215,19 +216,22 @@ class MetatagManager implements MetatagManagerInterface {
    */
   public function defaultTagsFromEntity(ContentEntityInterface $entity): array {
     /** @var \Drupal\metatag\Entity\MetatagDefaults $metatags */
-    $metatags = $this->metatagDefaults->load('global');
+    $metatags = $this->entityTypeManager->getStorage('metatag_defaults')
+      ->load('global');
     if (!$metatags || !$metatags->status()) {
       return [];
     }
     // Add/overwrite with tags set on the entity type.
     /** @var \Drupal\metatag\Entity\MetatagDefaults $entity_type_tags */
-    $entity_type_tags = $this->metatagDefaults->load($entity->getEntityTypeId());
+    $entity_type_tags = $this->entityTypeManager->getStorage('metatag_defaults')
+      ->load($entity->getEntityTypeId());
     if (!is_null($entity_type_tags) && $entity_type_tags->status()) {
       $metatags->overwriteTags($entity_type_tags->get('tags'));
     }
     // Add/overwrite with tags set on the entity bundle.
     /** @var \Drupal\metatag\Entity\MetatagDefaults $bundle_metatags */
-    $bundle_metatags = $this->metatagDefaults->load($entity->getEntityTypeId() . '__' . $entity->bundle());
+    $bundle_metatags = $this->entityTypeManager->getStorage('metatag_defaults')
+      ->load($entity->getEntityTypeId() . '__' . $entity->bundle());
     if (!is_null($bundle_metatags) && $bundle_metatags->status()) {
       $metatags->overwriteTags($bundle_metatags->get('tags'));
     }
@@ -255,12 +259,28 @@ class MetatagManager implements MetatagManagerInterface {
   }
 
   /**
+   * Renders a definition label in the given interface language.
+   *
+   * A fresh object is used because a shared TranslatableMarkup caches its
+   * first translation, which may have been made in another language.
+   */
+  protected function renderLabel(mixed $label, string $langcode): string {
+    if ($label instanceof TranslatableMarkup) {
+      $options = ['langcode' => $langcode] + $label->getOptions();
+      // phpcs:ignore Drupal.Semantics.FunctionT.NotLiteralString
+      $label = new TranslatableMarkup($label->getUntranslatedString(), $label->getArguments(), $options);
+    }
+    return (string) $label;
+  }
+
+  /**
    * {@inheritdoc}
    */
   public function sortedGroups(): array {
     // Return cached result if available.
-    if ($this->sortedGroupsCache !== NULL) {
-      return $this->sortedGroupsCache;
+    $langcode = $this->languageManager->getCurrentLanguage()->getId();
+    if (isset($this->sortedGroupsCache[$langcode])) {
+      return $this->sortedGroupsCache[$langcode];
     }
 
     $metatag_groups = $this->groupDefinitions();
@@ -269,8 +289,8 @@ class MetatagManager implements MetatagManagerInterface {
     $groups = [];
     foreach ($metatag_groups as $group_name => $group_info) {
       $groups[$group_name] = $group_info;
-      $groups[$group_name]['label'] = $group_info['label']->render();
-      $groups[$group_name]['description'] = $group_info['description'] ?? '';
+      $groups[$group_name]['label'] = $this->renderLabel($group_info['label'], $langcode);
+      $groups[$group_name]['description'] = isset($group_info['description']) ? $this->renderLabel($group_info['description'], $langcode) : '';
     }
 
     // Sort the tag groups.
@@ -280,7 +300,7 @@ class MetatagManager implements MetatagManagerInterface {
     ]);
 
     // Cache the sorted groups.
-    $this->sortedGroupsCache = $groups;
+    $this->sortedGroupsCache[$langcode] = $groups;
 
     return $groups;
   }
@@ -290,8 +310,9 @@ class MetatagManager implements MetatagManagerInterface {
    */
   public function sortedTags(): array {
     // Return cached result if available.
-    if ($this->sortedTagsCache !== NULL) {
-      return $this->sortedTagsCache;
+    $langcode = $this->languageManager->getCurrentLanguage()->getId();
+    if (isset($this->sortedTagsCache[$langcode])) {
+      return $this->sortedTagsCache[$langcode];
     }
 
     $metatag_tags = $this->tagDefinitions();
@@ -300,7 +321,7 @@ class MetatagManager implements MetatagManagerInterface {
     $tags = [];
     foreach ($metatag_tags as $tag_name => $tag_info) {
       $tags[$tag_info['group']][$tag_name] = $tag_info;
-      $tags[$tag_info['group']][$tag_name]['label'] = $tag_info['label']->render();
+      $tags[$tag_info['group']][$tag_name]['label'] = $this->renderLabel($tag_info['label'], $langcode);
     }
 
     // Sort the tags based on the group.
@@ -329,7 +350,7 @@ class MetatagManager implements MetatagManagerInterface {
     }
 
     // Cache the sorted tags.
-    $this->sortedTagsCache = $sorted_tags;
+    $this->sortedTagsCache[$langcode] = $sorted_tags;
 
     return $sorted_tags;
   }
@@ -537,9 +558,10 @@ class MetatagManager implements MetatagManagerInterface {
    *   The global meta tags or NULL.
    */
   public function getGlobalMetatags(): MetatagDefaults|NULL {
-    /** @var \Drupal\metatag\Entity\MetatagDefaults $metatags */
-    $metatags = $this->metatagDefaults->load('global');
-    return (!empty($metatags) && $metatags->status()) ? $metatags : NULL;
+    /** @var \Drupal\metatag\Entity\MetatagDefaults|null $metatags */
+    $metatags = $this->entityTypeManager->getStorage('metatag_defaults')
+      ->load('global');
+    return ($metatags !== NULL && $metatags->status()) ? $metatags : NULL;
   }
 
   /**
@@ -552,13 +574,16 @@ class MetatagManager implements MetatagManagerInterface {
     $metatags = NULL;
 
     if ($this->pathMatcher->isFrontPage()) {
-      $metatags = $this->metatagDefaults->load('front');
+      $metatags = $this->entityTypeManager->getStorage('metatag_defaults')
+        ->load('front');
     }
     elseif ($this->routeMatch->getRouteName() == 'system.403') {
-      $metatags = $this->metatagDefaults->load('403');
+      $metatags = $this->entityTypeManager->getStorage('metatag_defaults')
+        ->load('403');
     }
     elseif ($this->routeMatch->getRouteName() == 'system.404') {
-      $metatags = $this->metatagDefaults->load('404');
+      $metatags = $this->entityTypeManager->getStorage('metatag_defaults')
+        ->load('404');
     }
 
     /** @var \Drupal\metatag\Entity\MetatagDefaults $metatags */
@@ -581,7 +606,8 @@ class MetatagManager implements MetatagManagerInterface {
    */
   public function getEntityDefaultMetatags(ContentEntityInterface $entity): array {
     /** @var \Drupal\metatag\Entity\MetatagDefaults $entity_metatags */
-    $entity_metatags = $this->metatagDefaults->load($entity->getEntityTypeId());
+    $entity_metatags = $this->entityTypeManager->getStorage('metatag_defaults')
+      ->load($entity->getEntityTypeId());
     $metatags = [];
     if ($entity_metatags != NULL && $entity_metatags->status()) {
       // Merge with global defaults.
@@ -590,7 +616,8 @@ class MetatagManager implements MetatagManagerInterface {
 
     // Finally, check if we should apply bundle overrides.
     /** @var \Drupal\metatag\Entity\MetatagDefaults $bundle_metatags */
-    $bundle_metatags = $this->metatagDefaults->load($entity->getEntityTypeId() . '__' . $entity->bundle());
+    $bundle_metatags = $this->entityTypeManager->getStorage('metatag_defaults')
+      ->load($entity->getEntityTypeId() . '__' . $entity->bundle());
     if ($bundle_metatags != NULL && $bundle_metatags->status()) {
       // Merge with existing defaults.
       $metatags = array_merge($metatags, $bundle_metatags->get('tags'));
@@ -628,12 +655,15 @@ class MetatagManager implements MetatagManagerInterface {
       return [];
     }
 
-    // Use the entity's language code, if one is defined.
+    // Use the entity's language code, if one is defined. Views should probably
+    // get the current language instead of the configuration object language.
     $langcode = NULL;
     // Prepare any tokens that might exist.
     $token_replacements = [];
     if ($entity) {
-      $langcode = $entity->language()->getId();
+      if (!$entity instanceof ConfigEntityInterface) {
+        $langcode = $entity->language()->getId();
+      }
       // @todo This needs a better way of discovering the context.
       if ($entity instanceof ViewEntityInterface) {
         // Views tokens require the ViewExecutable, not the config entity.
@@ -712,9 +742,10 @@ class MetatagManager implements MetatagManagerInterface {
     }
 
     $entity_identifier = '_none';
-    // Use the entity's language code, if one is defined.
+    // Use the entity's language code, if one is defined. Config objects should
+    // get the current language instead of the configuration object language.
     $langcode = NULL;
-    if ($entity) {
+    if ($entity && !$entity instanceof ConfigEntityInterface) {
       $langcode = $entity->language()->getId();
       $entity_identifier = $entity->getEntityTypeId() . ':' . ($entity->uuid() ?? $entity->id()) . ':' . $langcode;
     }

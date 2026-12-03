@@ -3,6 +3,7 @@
 namespace Drupal\backgammon_knockout\Service;
 
 use Drupal\backgammon_matches\Service\MatchResults;
+use Drupal\backgammon_knockout\Exception\BracketBusyException;
 use Drupal\Core\Database\Connection;
 use Drupal\Core\Entity\EntityTypeManagerInterface;
 use Drupal\Core\Lock\LockBackendInterface;
@@ -38,19 +39,26 @@ class Brackets {
   public function synchronize($id, bool $initial = FALSE): void {
     $key = 'backgammon_knockout:' . $id;
     if (!$this->lock->acquire($key, 120)) {
-      throw new \RuntimeException('The bracket is being updated. Please try again.');
+      throw new BracketBusyException('The bracket is being updated. Please try again.');
     }
-    $transaction = $this->database->startTransaction();
+    $transaction = NULL;
     try {
+      $transaction = $this->database->startTransaction();
       $storage = $this->manager->getStorage('node');
       $storage->resetCache([$id]);
       $tournament = $storage->load($id);
       if (!$tournament || $tournament->bundle() !== 'backgammon_knockout') {
         throw new \InvalidArgumentException('Choose a knockout tournament.');
       }
-      $bracket = json_decode($tournament->get('field_bk_bracket')->value ?? '', TRUE) ?: [];
+      $completed = $tournament->get('field_bk_status')->value === 'completed';
+      $stored = $tournament->get('field_bk_bracket')->value;
+      $bracket = $stored ? json_decode($stored, TRUE, 512, JSON_THROW_ON_ERROR) : [];
+      if ($stored && (empty($bracket['rounds']) || !is_array($bracket['rounds']))) {
+        throw new \UnexpectedValueException('The stored knockout bracket is invalid. Admin review required.');
+      }
       if (!$bracket) {
         if (!$initial) { return; }
+        if ($completed) { throw new \InvalidArgumentException('Completed tournaments cannot generate a draw.'); }
         $players = array_map('intval', array_column($tournament->get('field_bk_players')->getValue(), 'target_id'));
         if (count($players) < 2 || count($players) !== count(array_unique($players)) || $tournament->validate()->count()) {
           throw new \InvalidArgumentException('Add at least two distinct League players and complete the tournament fields.');
@@ -73,6 +81,18 @@ class Brackets {
         }
         $bracket = ['rounds' => [$slots], 'conflicts' => []];
       }
+      // A long-running request may hold matches from before another submission.
+      // Refresh referenced fixtures after acquiring the tournament lock.
+      $match_ids = [];
+      foreach ($bracket['rounds'] as $slots) {
+        foreach ($slots as $slot) {
+          if (!empty($slot['match'])) { $match_ids[] = $slot['match']; }
+        }
+      }
+      if ($match_ids) {
+        $storage->resetCache($match_ids);
+        $storage->loadMultiple($match_ids);
+      }
       $bracket['conflicts'] = [];
       $champion = NULL;
       for ($round = 0; $round < count($bracket['rounds']); $round++) {
@@ -82,17 +102,29 @@ class Brackets {
             $slot['winner'] = $slot['players'][0];
             continue;
           }
+          $expected = $slot['players'];
           if ($round > 0) {
             $previous = $bracket['rounds'][$round - 1];
-            $slot['players'] = [$previous[$position * 2]['winner'] ?? NULL, $previous[$position * 2 + 1]['winner'] ?? NULL];
+            $expected = [$previous[$position * 2]['winner'] ?? NULL, $previous[$position * 2 + 1]['winner'] ?? NULL];
           }
-          if (count(array_filter($slot['players'])) !== 2) {
+          // Keep recorded opponents beside their scores even when qualifiers change.
+          if (!empty($slot['match'])) {
+            $recorded = $storage->load($slot['match']);
+            if ($recorded && $recorded->bundle() === 'backgammon_match') {
+              $slot['players'] = [(int) $recorded->get('field_bg_player_1')->target_id, (int) $recorded->get('field_bg_player_2')->target_id];
+            }
+          }
+          else {
+            $slot['players'] = $expected;
+          }
+          if (count(array_filter($expected)) !== 2) {
             if (!empty($slot['match'])) {
               $bracket['conflicts'][] = 'Round ' . ($round + 1) . ', position ' . ($position + 1) . ': an existing match has an unresolved earlier result. Admin review required.';
             }
             continue;
           }
           if (empty($slot['match'])) {
+            if ($completed) { continue; }
             $match = $storage->create([
               'type' => 'backgammon_match', 'uid' => $tournament->getOwnerId(), 'status' => 1,
               'field_bg_player_1' => $slot['players'][0], 'field_bg_player_2' => $slot['players'][1],
@@ -105,15 +137,21 @@ class Brackets {
           }
           $match = $storage->load($slot['match']);
           // Do not silently rewrite downstream fixtures after an admin correction.
-          if (!$match || (int) $match->get('field_bg_player_1')->target_id !== (int) $slot['players'][0]
-            || (int) $match->get('field_bg_player_2')->target_id !== (int) $slot['players'][1]) {
+          if (!$match || $match->bundle() !== 'backgammon_match' || (int) $match->get('field_bg_player_1')->target_id !== (int) $expected[0]
+            || (int) $match->get('field_bg_player_2')->target_id !== (int) $expected[1]) {
             $bracket['conflicts'][] = 'Round ' . ($round + 1) . ', position ' . ($position + 1) . ': existing match differs from advancing players. Admin review required.';
             continue;
           }
           if ($this->results->hasResult($match)) {
             $a = (int) $match->get('field_bg_score_1')->value;
             $b = (int) $match->get('field_bg_score_2')->value;
-            if ($a !== $b) { $slot['winner'] = $slot['players'][$a > $b ? 0 : 1]; }
+            $target = (int) $match->get('field_bg_target')->value;
+            if (($a >= $target && $b < $target) || ($b >= $target && $a < $target)) {
+              $slot['winner'] = $slot['players'][$a > $b ? 0 : 1];
+            }
+            else {
+              $bracket['conflicts'][] = 'Round ' . ($round + 1) . ', position ' . ($position + 1) . ': invalid saved result. Admin review required.';
+            }
           }
         }
         unset($slot);
@@ -132,7 +170,7 @@ class Brackets {
       }
     }
     catch (\Throwable $exception) {
-      $transaction->rollBack();
+      $transaction?->rollBack();
       throw $exception;
     }
     finally {

@@ -23,7 +23,7 @@ function admin_tweaks_menu_local_tasks_alter(array &$data, $route_name, \Drupal\
  * Implements hook_page_attachments().
  */
 function admin_tweaks_page_attachments(array &$attachments) {
-  // Load only on admin pages (Claro).
+  // Load only on admin pages.
   if (\Drupal::service('router.admin_context')->isAdminRoute()) {
     $attachments['#attached']['library'][] = 'admin_tweaks/admin';
   }

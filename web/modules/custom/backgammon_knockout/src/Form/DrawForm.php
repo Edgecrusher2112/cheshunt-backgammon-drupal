@@ -31,8 +31,13 @@ class DrawForm extends ConfirmFormBase {
       $this->messenger()->addStatus($this->t('The knockout bracket has been updated.'));
       $form_state->setRedirect('entity.node.canonical', ['node' => $this->tournament->id()]);
     }
-    catch (\RuntimeException | \InvalidArgumentException $exception) {
+    catch (\Drupal\backgammon_knockout\Exception\BracketBusyException | \InvalidArgumentException $exception) {
       $this->messenger()->addError($exception->getMessage());
+      $form_state->setRebuild();
+    }
+    catch (\Throwable $exception) {
+      \Drupal::logger('backgammon_knockout')->error('Draw @id failed; admin review required: @type: @message', ['@id' => $this->tournament->id(), '@type' => get_class($exception), '@message' => $exception->getMessage()]);
+      $this->messenger()->addError($this->t('The draw could not be updated. Review the knockout error log.'));
       $form_state->setRebuild();
     }
   }

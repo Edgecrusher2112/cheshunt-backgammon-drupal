@@ -24,6 +24,13 @@ function backgammon_league_node_create(NodeInterface $node) {
 /** Implements hook_node_presave(). */
 function backgammon_league_node_presave(NodeInterface $node) {
   if ($node->bundle() === 'backgammon_season') {
+    $original = $node->getOriginal();
+    if ($original && $original->get('field_bl_status')->value === 'completed') {
+      // Keep even participants without fixtures in the historical standings.
+      $players = array_column($node->get('field_bl_players')->getValue(), 'target_id');
+      $previous = array_column($original->get('field_bl_players')->getValue(), 'target_id');
+      $node->set('field_bl_players', array_values(array_unique(array_merge($previous, $players))));
+    }
     // Generate on every save so field changes and programmatic saves stay in sync.
     $node->setTitle('Division ' . $node->get('field_bl_division')->value
       . ' – Season ' . $node->get('field_bl_season')->value);
@@ -33,24 +40,44 @@ function backgammon_league_node_presave(NodeInterface $node) {
   }
 }
 
+/** Implements hook_node_insert(). */
+function backgammon_league_node_insert(NodeInterface $node): void {
+  backgammon_league_refresh_match_seasons($node);
+}
+
 /** Implements hook_node_update(). */
-function backgammon_league_node_update(NodeInterface $node) {
-  if ($node->bundle() !== 'backgammon_match'
-    || !$node->hasField('field_bl_season_ref')
-    || $node->get('field_bl_season_ref')->isEmpty()) {
+function backgammon_league_node_update(NodeInterface $node): void {
+  backgammon_league_refresh_match_seasons($node);
+}
+
+/** Implements hook_node_delete(). */
+function backgammon_league_node_delete(NodeInterface $node): void {
+  backgammon_league_refresh_match_seasons($node);
+}
+
+/** Refreshes both sides of a reassignment, including an emptied reference. */
+function backgammon_league_refresh_match_seasons(NodeInterface $node): void {
+  if ($node->bundle() !== 'backgammon_match' || !$node->hasField('field_bl_season_ref')) {
     return;
   }
-  $season = $node->get('field_bl_season_ref')->entity;
-  if (!$season || $season->get('field_bl_status')->value !== 'completed') {
-    return;
+  $ids = [$node->get('field_bl_season_ref')->target_id];
+  $original = $node->getOriginal();
+  if ($original && $original->hasField('field_bl_season_ref')) {
+    $ids[] = $original->get('field_bl_season_ref')->target_id;
   }
-  // The update hook runs before Drupal refreshes the entity storage cache.
-  // Ensure standings use the newly saved result rather than its prior values.
-  \Drupal::entityTypeManager()->getStorage('node')->resetCache([$node->id()]);
-  if (\Drupal::service('backgammon_league.seasons')->assignPlacings($season)) {
-    $season->setNewRevision(TRUE);
-    $season->setRevisionLogMessage('League winner and runner-up refreshed after a result change.');
-    $season->save();
+  $storage = \Drupal::entityTypeManager()->getStorage('node');
+  // Hooks run after SQL writes but before the storage cache is refreshed.
+  $storage->resetCache([$node->id()]);
+  foreach (array_unique(array_filter($ids)) as $id) {
+    \Drupal::service('cache_tags.invalidator')->invalidateTags(['backgammon_league:season:' . $id]);
+    $storage->resetCache([$id]);
+    $season = $storage->load($id);
+    if ($season && $season->bundle() === 'backgammon_season'
+      && \Drupal::service('backgammon_league.seasons')->assignPlacings($season)) {
+      $season->setNewRevision(TRUE);
+      $season->setRevisionLogMessage('League placings refreshed after a fixture change.');
+      $season->save();
+    }
   }
 }
 
@@ -73,6 +100,9 @@ function backgammon_league_node_create_access(AccountInterface $account, array $
 /** Implements hook_form_BASE_FORM_ID_alter(). */
 function backgammon_league_form_node_form_alter(array &$form, FormStateInterface $state) {
   if ($state->getFormObject()->getEntity()->bundle() === 'backgammon_season') {
+    if (isset($form['field_bl_players']['widget']['add_more'])) {
+      $form['field_bl_players']['widget']['add_more']['#value'] = t('Add player');
+    }
     if (isset($form['title'])) {
       $form['title']['#access'] = FALSE;
     }
@@ -99,7 +129,7 @@ function backgammon_league_node_view(array &$build, EntityInterface $entity, Ent
     return;
   }
   $service = \Drupal::service('backgammon_league.seasons');
-  $cache = (new CacheableMetadata())->setCacheTags(['node_list:backgammon_match', 'node_list', 'user_list'])
+  $cache = (new CacheableMetadata())->setCacheTags(['backgammon_league:season:' . $entity->id()])
     ->setCacheContexts(['user.permissions', 'user.node_grants:view']);
   $rows = [];
   foreach ($service->standings($entity) as $row) {
@@ -127,6 +157,7 @@ function backgammon_league_node_view(array &$build, EntityInterface $entity, Ent
   }
   $build['league_standings'] = [
     '#type' => 'table', '#weight' => 40,
+    '#attributes' => ['class' => ['table', 'table-striped']],
     '#header' => [
       ['data' => '', 'class' => ['col-1', 'text-center', 'fw-bold']],
       ['data' => '', 'class' => ['col-7', 'col-md-5', 'text-start', 'fw-bold']],
@@ -142,6 +173,7 @@ function backgammon_league_node_view(array &$build, EntityInterface $entity, Ent
   $matches = [];
   $matches_per_week = max(1, (int) $entity->get('field_bl_matches_per_week')->value);
   $current_week = NULL;
+  $visible_match_index = 0;
   foreach (array_values($service->matches($entity)) as $fixture_index => $match) {
     $access = $match->access('view', NULL, TRUE);
     $cache->addCacheableDependency($match)->addCacheableDependency($access);
@@ -176,17 +208,26 @@ function backgammon_league_node_view(array &$build, EntityInterface $entity, Ent
       ]];
       $current_week = $week;
     }
+    $row_classes = $visible_match_index % 2 === 0 ? ['fixture-pair--striped'] : [];
     $matches[] = [
-      ['data' => $names[0], 'class' => $player_1_classes],
-      ['data' => $entered ? $score_1 : '—', 'class' => ['col-2', 'text-center', 'text-primary', 'fw-bold', 'align-middle']],
+      'class' => $row_classes,
+      'data' => [
+        ['data' => $names[0], 'class' => $player_1_classes],
+        ['data' => $entered ? $score_1 : '—', 'class' => ['col-2', 'text-center', 'text-primary', 'fw-bold', 'align-middle']],
+      ],
     ];
     $matches[] = [
-      ['data' => $names[1], 'class' => $player_2_classes],
-      ['data' => $entered ? $score_2 : '—', 'class' => ['col-2', 'text-center', 'text-primary', 'fw-bold', 'align-middle']],
+      'class' => $row_classes,
+      'data' => [
+        ['data' => $names[1], 'class' => $player_2_classes],
+        ['data' => $entered ? $score_2 : '—', 'class' => ['col-2', 'text-center', 'text-primary', 'fw-bold', 'align-middle']],
+      ],
     ];
+    $visible_match_index++;
   }
   $build['league_matches'] = [
     '#type' => 'table',
+    '#attributes' => ['class' => ['table', 'two-line-fixtures']],
     '#weight' => 41,
     '#rows' => $matches,
     '#empty' => t('No fixtures generated yet.'),

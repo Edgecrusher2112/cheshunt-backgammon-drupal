@@ -41,6 +41,15 @@
 }
 /* Hide revision information */
 
+/* Gin renders a separate sticky header. Keep the original header's space for
+ * column sizing, but hide it once Gin has initialized its replacement. This
+ * also removes the duplicate sort links and checkbox from keyboard navigation.
+ * Without JavaScript the original header remains visible and usable.
+ */
+.gin-table-scroll-wrapper > table.--is-processed > thead {
+  visibility: hidden;
+}
+
 /*********************************
 ************ Tablet  *************
 *********************************/
